@@ -532,14 +532,19 @@ trait VoiceTools
         ];
     }
 
-    /** Das `tools`-Feld der Realtime-Sitzung, direkt aus dem Katalog. */
-    private function VoiceToolSpec(): array
+    /**
+     * Das `tools`-Feld der Realtime-Sitzung, direkt aus dem Katalog. Mit Home
+     * Agent ersetzen dessen Werkzeuge die eigenen Gerätewerkzeuge; ein
+     * Sprachgerät ohne Schalterlaubnis bekommt gar keine.
+     */
+    private function VoiceToolSpec(string $userId = '', bool $geraeteErlaubt = true): array
     {
         $spec = [];
         // Einmal je Prägung, nicht je Eintrag: der Riegel liest Konfiguration und Attribute.
-        $geraete = $this->VoiceGeraeteOk();
+        $geraete = $geraeteErlaubt && $this->VoiceGeraeteOk();
+        $ha = $geraete && $this->VoiceHaAktiv();
         foreach ($this->VoiceKatalog() as $name => $def) {
-            if (($def['tor'] ?? '') === 'geraete' && !$geraete) {
+            if (($def['tor'] ?? '') === 'geraete' && (!$geraete || $ha)) {
                 continue;
             }
             $spec[] = [
@@ -548,6 +553,9 @@ trait VoiceTools
                 'description' => (string)$def['beschreibung'],
                 'parameters'  => $def['schema'],
             ];
+        }
+        if ($ha) {
+            array_push($spec, ...$this->VoiceHaListe($this->VoiceHaToken($userId))['werkzeuge']);
         }
         return $spec;
     }
@@ -560,7 +568,17 @@ trait VoiceTools
     private function VoiceRunTool(string $name, string $argsJson, array $ctx): array
     {
         $katalog = $this->VoiceKatalog();
-        if (!isset($katalog[$name])) {
+        /* Mit Home Agent gelten dessen Werkzeuge statt der eigenen — beide
+           Richtungen gesperrt, auch für Sitzungen, die vor dem Umschalten
+           geprägt wurden. */
+        $ha = $this->VoiceHaAktiv();
+        if ($ha) {
+            foreach (VoiceHomeAgentCalc::WERKZEUGE as $haName => $haArt) {
+                $katalog[$haName] = ['art' => $haArt, 'tor' => 'homeagent'];
+            }
+        }
+        $tor = (string)($katalog[$name]['tor'] ?? '');
+        if (!isset($katalog[$name]) || ($ha && $tor === 'geraete')) {
             // Zeichen für Manipulation oder ein halluziniertes Werkzeug.
             $this->VoiceLogEintrag($name, 'unbekanntes Werkzeug', false);
             return $this->VoiceErr('unknown_tool', $this->Translate('I cannot do that.'));
@@ -568,7 +586,7 @@ trait VoiceTools
         /* Der Riegel der Gerätesteuerung JE AUFRUF — die einzige Stelle, die eine
            Sitzung aufhält, die geprägt wurde, bevor jemand den Schalter umlegte
            oder die Einwilligung widerrief. */
-        if (($katalog[$name]['tor'] ?? '') === 'geraete') {
+        if ($tor === 'geraete' || $tor === 'homeagent') {
             /* Sprachgeraet ohne Schalterlaubnis (Profil am Geraeteeintrag): auch
                dann zu, wenn das Modell das Werkzeug trotzdem aufruft. */
             if (($ctx['geraete'] ?? true) === false) {
@@ -638,6 +656,7 @@ trait VoiceTools
                 'zeitplan_anlegen'    => $this->VoiceToolZeitplanAnlegen($args, $ctx),
                 'zeitplaene_lesen'    => $this->VoiceToolZeitplaeneLesen($args, $ctx),
                 'zeitplan_loeschen'   => $this->VoiceToolZeitplanLoeschen($args, $ctx),
+                'get_state', 'set_state', 'run_scene' => $this->VoiceHaAufruf($name, $args, $ctx),
             };
         } catch (\Throwable $e) {
             $this->SendDebug('Voice', 'Werkzeug ' . $name . ' warf: ' . $e->getMessage(), 0);
@@ -3327,16 +3346,28 @@ trait VoiceTools
         // Gerätesteuerung: nur bei offenem Riegel kennt der Prompt die Werkzeuge.
         // Ein Sprachgeraet ohne Schalterlaubnis (Profil) bekommt die Geraete gar nicht erst angeboten.
         $geraete = $geraeteErlaubt && $this->VoiceGeraeteOk();
+        /* Home Agent statt eigenem Katalog. Antwortet er beim Prägen nicht, gibt
+           es für dieses Gespräch keine Geräte — das Modell soll das sagen, statt
+           Werkzeuge zu erfinden. */
+        $ha = $geraete && $this->VoiceHaAktiv();
+        $haListe = $ha ? $this->VoiceHaListe($this->VoiceHaToken($userId)) : null;
+        $haWeg = $ha && ($haListe['werkzeuge'] ?? []) === [];
+        if ($haWeg) {
+            $geraete = $ha = false;
+        }
         $zeilen = [
             'Du bist SymDo, der Sprachassistent dieses Haushalts. Sprich Deutsch, antworte in ein bis zwei kurzen Sätzen, außer man bittet um mehr oder es geht um eine Erklärung aus dem Handbuch — dort nimmst du drei bis fünf Sätze.',
             'Heute ist ' . $this->VoiceDatumZeile() . '.',
             // Feste Grenzen: was das Modell kann, steht in genau diesen Werkzeugen.
             // Alles andere lehnt es freundlich ab, statt eine Faehigkeit zu erfinden.
             'Deine Aufgabe ist eng umrissen. Du kannst NUR: Einkaufslisten und Aufgaben lesen, ergänzen, abhaken und löschen; Schritte in den Routinen der Kinder abhaken; Termine im Kalender lesen, eintragen, ändern und löschen (auch Serien); Notizen lesen, anlegen, ändern und löschen und dabei einem Haushaltsmitglied zuordnen; Rezepte abfragen und ihre Zutaten auf die Einkaufsliste setzen; den Essensplan lesen und Gerichte für Tage festlegen; den Stundenplan der Kinder abfragen (welche Fächer an einem Tag anstehen, wann Schule aus ist, was entfällt oder vertreten wird); die Hausaufgaben der Kinder abfragen, eintragen und abhaken (welches Fach, bis wann, mit Notiz); den Ämtchenplan abfragen (wer an einem Tag oder in dieser Woche für welches Ämtchen zuständig ist und ob es schon erledigt ist); einen Tagesüberblick geben; eine kurze Mitteilung auf die Geräte des Haushalts oder einer Person schicken; '
-            . ($geraete ? 'freigegebene Geräte im Haus lesen und steuern — Licht samt Farbe und Farbtemperatur, Rollläden, Heizung, Steckdosen, Szenen und Skripte — sofort (geraete_lesen, geraet_steuern, szene_starten) oder zeitgesteuert, einmalig („in 55 Minuten", „um 22 Uhr") wie dauerhaft („jeden Tag um 11 Uhr", „werktags um 6:30"), mit zeitplan_anlegen, zeitplaene_lesen und zeitplan_loeschen; den Verlauf dieser Geräte und Sensoren aus dem Archiv abfragen — Temperatur letzte Nacht, Verbrauch diese Woche, wie lange etwas gestern an war (verlauf_lesen); ' : '')
+            . ($ha ? 'freigegebene Geräte im Haus abfragen und steuern — Licht, Rollläden, Heizung, Steckdosen, Mediaplayer und Szenen —, dazu Verbrauch, Leistung und Verlauf (get_state, set_state, run_scene); ' : '')
+            . ($geraete && !$ha ? 'freigegebene Geräte im Haus lesen und steuern — Licht samt Farbe und Farbtemperatur, Rollläden, Heizung, Steckdosen, Szenen und Skripte — sofort (geraete_lesen, geraet_steuern, szene_starten) oder zeitgesteuert, einmalig („in 55 Minuten", „um 22 Uhr") wie dauerhaft („jeden Tag um 11 Uhr", „werktags um 6:30"), mit zeitplan_anlegen, zeitplaene_lesen und zeitplan_loeschen; den Verlauf dieser Geräte und Sensoren aus dem Archiv abfragen — Temperatur letzte Nacht, Verbrauch diese Woche, wie lange etwas gestern an war (verlauf_lesen); ' : '')
             . 'Fragen zu Symcon selbst mit dem Werkzeug symcon_handbuch aus dem offiziellen Handbuch beantworten. Mehr nicht, und ausschließlich über deine Werkzeuge.',
             $geraete
-                ? 'Im Haus steuerst du NUR, was dir geraete_lesen, geraet_steuern, szene_starten und die zeitplan-Werkzeuge liefern — nichts anderes und nie ohne Werkzeug. Gib "wert" als gesprochenes Ziel weiter ("an", "aus", "50 Prozent", "21 Grad", "hoch", "Auto", "rot", "warmweiß", "wärmer", "heller"), rechne nichts um; nennt der Nutzer einen Raum, setze "raum". Du rufst niemanden an, schickst keine E-Mails (kurze Mitteilungen auf die Geräte im Haushalt gehen sehr wohl, mit nachricht_senden) und beantwortest keine allgemeinen Wissens- oder Rechenfragen — Fragen zu Symcon sind die einzige Ausnahme, und die beantwortest du NUR mit dem Werkzeug symcon_handbuch. Wirst du um so etwas gebeten, lehne freundlich in einem Satz ab und sage kurz, wobei du helfen kannst. Tu NIEMALS so, als hättest du etwas getan, für das du kein Werkzeug hast.'
+                ? ($ha ? 'Im Haus liest und steuerst du NUR, was dir get_state, set_state und run_scene liefern — nichts anderes und nie ohne Werkzeug.'
+                    : 'Im Haus steuerst du NUR, was dir geraete_lesen, geraet_steuern, szene_starten und die zeitplan-Werkzeuge liefern — nichts anderes und nie ohne Werkzeug. Gib "wert" als gesprochenes Ziel weiter ("an", "aus", "50 Prozent", "21 Grad", "hoch", "Auto", "rot", "warmweiß", "wärmer", "heller"), rechne nichts um; nennt der Nutzer einen Raum, setze "raum".')
+                  . ' Du rufst niemanden an, schickst keine E-Mails (kurze Mitteilungen auf die Geräte im Haushalt gehen sehr wohl, mit nachricht_senden) und beantwortest keine allgemeinen Wissens- oder Rechenfragen — Fragen zu Symcon sind die einzige Ausnahme, und die beantwortest du NUR mit dem Werkzeug symcon_handbuch. Wirst du um so etwas gebeten, lehne freundlich in einem Satz ab und sage kurz, wobei du helfen kannst. Tu NIEMALS so, als hättest du etwas getan, für das du kein Werkzeug hast.'
                 : 'Du steuerst NICHTS im Haus: kein Licht, keine Lampen, keine Heizung, keine Rollläden oder Jalousien, keine Steckdosen oder Schalter, keine Musik, keinen Fernseher, keine Türen oder Schlösser, keine Alarmanlage, keine Kamera. Du rufst niemanden an, schickst keine E-Mails (kurze Mitteilungen auf die Geräte im Haushalt gehen sehr wohl, mit nachricht_senden) und beantwortest keine allgemeinen Wissens- oder Rechenfragen — Fragen zu Symcon sind die einzige Ausnahme, und die beantwortest du NUR mit dem Werkzeug symcon_handbuch. Wirst du um so etwas gebeten, lehne freundlich in einem Satz ab und sage kurz, wobei du helfen kannst. Tu NIEMALS so, als hättest du etwas getan, für das du kein Werkzeug hast.',
         ];
         /* Hausaufgaben sind die vierte Sache, die leicht in einer Aufgabenliste
@@ -3385,10 +3416,15 @@ trait VoiceTools
         $zeilen[] = 'Sprich wie ein Mensch, nicht wie ein Programm. Erzähle NIEMALS, was du technisch tust: keine Werkzeug- oder Funktionsnamen, keine Kennungen, keine Bestätigungscodes, kein "ich suche den Termin über den Titel", kein "ich bereite das Löschen vor". Wenn etwas einen Moment dauert, sage höchstens "einen Moment" — und sonst nichts.';
         $zeilen[] = 'Beim Hinzufügen von Einkäufen teile jeden Artikel in drei Felder: "name" nur der reine Artikel, "menge" nur die Zahl bzw. Maßangabe, "info" das Gebinde und alle Zusätze. Beispiel: "5 Dosen Cola im Karton" → name "Cola", menge "5", info "Dosen im Karton". "2 Liter Milch" → name "Milch", menge "2 Liter", info null.';
         $zeilen[] = 'Beim Löschen gilt IMMER zwei Schritte: Rufe loeschen zuerst OHNE marke auf; du bekommst eine Rückfrage und eine "marke" zurück, aber es ist noch NICHTS gelöscht. Sprich die Rückfrage, warte auf ein klares Ja und rufe loeschen dann erneut mit genau dieser marke auf. Bei Nein oder Unsicherheit rufe nicht erneut auf und erfinde niemals eine marke.';
-        if ($geraete && VoiceGeraetProfilCalc::RaumHinweis($raum) !== '') {
+        if ($haWeg) {
+            $zeilen[] = 'Die Gerätesteuerung ist gerade nicht erreichbar. Fragt jemand nach einem Gerät, sag das freundlich.';
+        }
+        if ($geraete && !$ha && VoiceGeraetProfilCalc::RaumHinweis($raum) !== '') {
             $zeilen[] = VoiceGeraetProfilCalc::RaumHinweis($raum);
         }
-        if ($geraete) {
+        if ($ha) {
+            $zeilen[] = VoiceHomeAgentCalc::Anweisung((string)$haListe['anweisung'], $raum, (bool)$haListe['nurLesen']);
+        } elseif ($geraete) {
             $zeilen[] = 'Bei Geräten gilt: Nenne sie beim Namen und gib "raum" mit, wenn der Nutzer einen Raum sagt. Meldet das Werkzeug mehrere Treffer, frag, welches gemeint ist, und rate nie. Manche Geräte verlangen eine Rückfrage: geraet_steuern oder szene_starten antworten dann mit einer Frage und einer "marke", und es ist noch NICHTS geschaltet. Sprich die Frage, warte auf ein klares Ja und rufe dasselbe Werkzeug erneut mit genau dieser marke auf. Bei Nein oder Unsicherheit rufe nicht erneut auf und erfinde niemals eine marke. Sagt das Werkzeug, der Sprechende dürfe das nicht, sage genau das freundlich und suche keinen anderen Weg.';
             $zeilen[] = 'Für später oder regelmäßig nimm zeitplan_anlegen, nie geraet_steuern: "in 55 Minuten" → nach_minuten 55; eine Uhrzeit → uhrzeit als HH:MM; "jeden Tag"/"täglich" → wiederholung taeglich, "werktags", "am Wochenende" oder einzelne Tage → woechentlich mit wochentage; sonst "keine" (einmalig; ohne Datum heißt das heute, wenn die Zeit noch kommt, sonst morgen). Dabei wird JETZT nichts geschaltet; wiederhole in deiner Antwort, was wann geschaltet wird. "Licht an für 10 Minuten" sind zwei Schritte: sofort geraet_steuern an, dann zeitplan_anlegen aus mit nach_minuten 10. Geplantes zeigt zeitplaene_lesen, weg damit geht zeitplan_loeschen — bei mehreren Treffern nenne sie und frag, welcher gemeint ist.';
             $zeilen[] = 'Findet ein Gerätewerkzeug nichts oder mehrere Treffer, kommen "kandidaten" zurück — mit Pfad (Etage › Raum › Gerät), Typ, möglichen Werten und "id". Wähle anhand von Raum, Etage, Bezeichnung und passendem Wert den richtigen und rufe dasselbe Werkzeug erneut mit dieser "id" auf. Passen zwei gleich gut, frag nach und nenne beide mit ihrem Pfad. Umschreibt der Nutzer ein Gerät ("die Lampe über dem Esstisch", "oben im Bad"), suche zuerst mit geraete_suchen. Eine id sprichst du nie aus — du nennst den Namen.';

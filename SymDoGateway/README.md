@@ -69,7 +69,7 @@ Die Oberfläche gibt es doppelt: als Web-App fürs Handy (per QR-Code gekoppelt,
 - **Dashboard-Begrüßung** — „Hallo Familie Muster" ohne, „Hallo Tim" mit gewähltem Mitglied; abschaltbar (Kapitel 6)
 - **Kindmodus** — wählt man in der Mitglieder-Leiste ein Kind, gehört ihm die Oberfläche: Einkauf und KI-Eingang fallen weg, sein Stundenplan kommt dazu
 - **Sprachdialog** — 32 Werkzeuge vom Einkaufszettel bis zur Gerätesteuerung und ihrem Verlauf, mit Rückfragen bei allem Heiklen, Tageskontingent und drei getrennten Einwilligungen (Kapitel 13)
-- **Gerätesteuerung per Sprache** — Licht, Rollläden, Heizung, Steckdosen, Szenen und Skripte in freigegebenen Bereichen schalten und lesen, dazu einmalige und dauerhafte Zeitpläne als gewöhnliche Symcon-Ereignisse (Kapitel 13)
+- **Gerätesteuerung per Sprache** — Licht, Rollläden, Heizung, Steckdosen, Szenen und Skripte in freigegebenen Bereichen schalten und lesen, dazu einmalige und dauerhafte Zeitpläne als gewöhnliche Symcon-Ereignisse; wahlweise über das Modul Home Agent (Kapitel 13)
 - **Stundenplan aus WebUntis** — Unterricht, Vertretungen, Entfall, Raum und Lehrer je Kind, für die laufende und die kommende Woche (Kapitel 14)
 - **Hausaufgaben** — Fach, Fälligkeit und Notiz je Kind: in der Web-App, an der Stunde in der Stundenplan-Kachel, per Sprache und als vierte Vorschlagsart der KI (Kapitel 15)
 - **Klassenseiten (Edumaps)** — die Klassenseite der Schule als Quelle für KI-Vorschläge und, auf Wunsch, als gespiegelte Notizen mit Kartenansicht (Kapitel 15)
@@ -333,6 +333,19 @@ Dazu die eigene Einwilligung: **Jeder**, der mit der Kachel spricht — Gäste u
 **Wie er das Gerät findet:** Der Server baut bei jedem Aufruf den Katalog aus dem Objektbaum. Der gesprochene Name entsteht aus dem Baum — Link-Name, sonst Variablenname; heißt die Variable nur „Status" oder „Wert", ist die Instanz das Gerät, und liegt die Instanz selbst in einer Instanz (Dummy „Lampenschirm" mit Modbus-Kindern „Schalter" und „Dimmwert"), wird deren Name Teil des Namens. Ein strenger Abgleich mit Synonymen (Licht, Lampe, Leuchte; Bad, Badezimmer; oben, Obergeschoss) trifft die klaren Fälle sofort. Bei mehreren oder keinem Treffer bekommt das Modell **Kandidaten** mit vollem Pfad, Typ und möglichen Werten und wählt — aber nur aus dem Katalog, nichts Erfundenes. Bei zwei gleichnamigen Geräten fragt der Assistent mit dem Weg nach („Bad Deckenlampe im Obergeschoss oder im Erdgeschoss?"). Haushalte bis 120 Geräte bekommen den ganzen Katalog in den Systemprompt und treffen ohne Suchlauf.
 
 > **Tipp zur Benennung:** Der Assistent findet Geräte so gut, wie der Objektbaum sie benennt. Kategorien als Räume, sprechende Instanz- oder Link-Namen und Darstellungen mit Beschriftungen („Offen"/„Verriegelt" statt an/aus) machen den Unterschied. Drei Lampen, die alle „Licht" heißen, ergeben immer eine Rückfrage.
+
+### Geräte über Home Agent
+
+Statt der freigegebenen Bereiche kann der Assistent die Geräte des Moduls **[Home Agent](https://github.com/bumaas/HomeAgent)** (Module Store) nutzen. Freigabeliste, Räume, Etagen, Aliase und Rechte pflegt dann Home Agent; SymDo reicht dessen Werkzeuge zum Abfragen, Schalten und für Szenen an den Assistenten durch, samt Verbrauch und Verlauf.
+
+| Einstellung | Eigenschaft | Bedeutung |
+|---|---|---|
+| Geräte über | `VoiceDeviceBackend` | *SymDo* (freigegebene Bereiche, Vorgabe) oder *Modul Home Agent* |
+| Home-Agent-Instanz | `VoiceHomeAgentID` | die Instanz von Home Agent |
+| Token des Home-Agent-Zugangs | `VoiceHomeAgentToken` | Token eines Zugangs, den man in Home Agent für SymDo anlegt („Token anzeigen“) |
+| Token für Kinder | `VoiceHomeAgentTokenKids` | optional: Token eines Zugangs mit „Nur abfragen“; Kinder fragen dann nur ab. Ohne ihn gilt der Hauptzugang |
+
+**Verbindung prüfen** zeigt je Zugang, welche Werkzeuge Home Agent anbietet. Einwilligung, Schalter, Schalterlaubnis der Sprachgeräte, der Deckel von 60 Schaltungen je Stunde und das Meldungsfenster gelten weiter. Ein Sprachgerät mit Raum schaltet ohne Raumangabe in seinem Zimmer. Auf diesem Weg gibt es **keine Zeitpläne** und keine Rückfrage-Liste: Heikles wie Schlösser stellt man in Home Agent auf „Nur abfragen“.
 
 ### Licht: Farbe, Farbtemperatur, Helligkeit
 

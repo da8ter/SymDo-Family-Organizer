@@ -75,6 +75,13 @@ trait Voice
         $this->RegisterPropertyBoolean('VoiceDevicesEnabled', false);
         $this->RegisterPropertyString('VoiceDeviceRoots', '[]');     // [{"objectID": 12345}, …]
         $this->RegisterPropertyString('VoiceDeviceConfirm', '[]');   // [{"objectID": 456}, …]
+        /* Woher die Geräte kommen (02.11.2026): 0 = eigener Katalog (oben),
+           1 = Home Agent (VoiceHomeAgent.php). Die Tokens sind die Zugänge dort;
+           Kinder nehmen den zweiten, wenn er gesetzt ist („Nur abfragen"). */
+        $this->RegisterPropertyInteger('VoiceDeviceBackend', 0);
+        $this->RegisterPropertyInteger('VoiceHomeAgentID', 0);
+        $this->RegisterPropertyString('VoiceHomeAgentToken', '');
+        $this->RegisterPropertyString('VoiceHomeAgentTokenKids', '');
 
         $this->RegisterAttributeBoolean('VoicePrivacyAccepted', false);
         $this->RegisterAttributeString('VoicePrivacyAcceptedAt', '');
@@ -216,6 +223,23 @@ trait Voice
                „in … on line 162". Das Ergebnis steht im Statusfeld unter den Knöpfen. */
             $this->UpdateFormField('VoiceGeraeteErgebnis', 'caption',
                 $zeilen === [] ? $this->Translate('No devices found below the root categories.') : implode("\n", $zeilen));
+            return true;
+        }
+        if ($Ident === 'VoiceHaPruefen') {
+            $this->UpdateFormField('VoiceHaErgebnis', 'caption', $this->VoiceHaPruefen((string)$Value));
+            return true;
+        }
+        if ($Ident === 'VoiceHaBackendWahl') {
+            // Nur die Sicht im offenen Formular; gespeichert wird beim Übernehmen.
+            $ha = (int)$Value === 1;
+            foreach (['VoiceDeviceRoots', 'VoiceDeviceConfirm', 'VoiceGeraeteKatalogKnopf', 'VoiceZeitplaeneKnopf',
+                      'VoiceGeraeteStandText', 'VoiceZeitplaeneText'] as $feld) {
+                $this->UpdateFormField($feld, 'visible', !$ha);
+            }
+            foreach (['VoiceHomeAgentID', 'VoiceHomeAgentToken', 'VoiceHomeAgentTokenKids', 'VoiceHaPruefenKnopf',
+                      'VoiceHaErgebnis', 'VoiceHaHinweis'] as $feld) {
+                $this->UpdateFormField($feld, 'visible', $ha);
+            }
             return true;
         }
         if ($Ident === 'VoiceTest') {
@@ -669,6 +693,8 @@ trait Voice
         $ctx['fnId'] = (string)($body['fnId'] ?? '');
         $ctx['geraete'] = (($anruf['geraete'] ?? null) ?? ($body['_geraete'] ?? true)) !== false
             && ($body['_geraete'] ?? true) !== false;
+        // Raum des Sprachgeräts (nur aus dem Profil, siehe Anwenden) — Vorgabe für Home Agent.
+        $ctx['raum'] = (string)($body['_raum'] ?? '');
         $name = (string)($body['name'] ?? '');
         $args = $body['arguments'] ?? '{}';
         return $this->VoiceRunTool($name, is_string($args) ? $args : (string)json_encode($args), $ctx);
@@ -715,7 +741,7 @@ trait Voice
                     ],
                     'output' => ['voice' => trim($this->ReadPropertyString('VoiceVoice')) ?: 'marin'],
                 ],
-                'tools'       => $this->VoiceToolSpec(),
+                'tools'       => $this->VoiceToolSpec($userId, $geraete),
                 'tool_choice' => 'auto',
                 'max_output_tokens' => 1024,
                 'truncation'  => ['type' => 'retention_ratio', 'retention_ratio' => 0.8],
@@ -772,7 +798,7 @@ trait Voice
             'sprech'           => VoiceLiveCalc::SprechAnweisung($this->VoiceNameVon($userId), $this->VoiceDatumZeile()),
             'backend'          => trim($this->ReadPropertyString('VoiceLiveBackend')),
             'backendAnweisung' => $this->VoiceInstructions($userId, (string)($body['_raum'] ?? ''), ($body['_geraete'] ?? true) !== false),
-            'werkzeuge'        => $this->VoiceToolSpec(),
+            'werkzeuge'        => $this->VoiceToolSpec($userId, ($body['_geraete'] ?? true) !== false),
             'stimme'           => trim($this->ReadPropertyString('VoiceLiveVoice')),
         ], $sdp);
         $resp = $this->AiHttpPost(
@@ -1122,17 +1148,41 @@ trait Voice
         $geraeteOk  = (bool)@$this->ReadAttributeBoolean('VoiceDevicesAccepted');
         $stand      = $this->VoiceGeraeteKatalogStand();
         $selectObj  = (float)IPS_GetKernelVersion() > 8.1;   // SelectObject erst ab 8.1 (RoomTile-Erfahrung)
+        // Home Agent: Properties vom 02.11.2026 — bis zum Neuladen des Moduls fehlen sie.
+        $haDa = array_key_exists('VoiceDeviceBackend', $cfg);
+        $ha   = $haDa && (int)$cfg['VoiceDeviceBackend'] === 1;
+        $haItems = !$haDa ? [] : [
+            ['type' => 'Select', 'name' => 'VoiceDeviceBackend', 'caption' => $this->Translate('Devices from'),
+             'options' => [
+                 ['caption' => $this->Translate('SymDo (released categories below)'), 'value' => 0],
+                 ['caption' => $this->Translate('Home Agent module'), 'value' => 1],
+             ],
+             'onChange' => 'IPS_RequestAction($id, "VoiceHaBackendWahl", $VoiceDeviceBackend);'],
+            ['type' => 'SelectModule', 'name' => 'VoiceHomeAgentID', 'visible' => $ha,
+             'moduleID' => VoiceHomeAgentCalc::MODUL_GUID, 'caption' => $this->Translate('Home Agent instance')],
+            ['type' => 'PasswordTextBox', 'name' => 'VoiceHomeAgentToken', 'visible' => $ha, 'width' => '400px',
+             'caption' => $this->Translate('Token of the Home Agent access for SymDo')],
+            ['type' => 'PasswordTextBox', 'name' => 'VoiceHomeAgentTokenKids', 'visible' => $ha, 'width' => '400px',
+             'caption' => $this->Translate('Token of a "query only" access for children (optional)')],
+            ['type' => 'Label', 'name' => 'VoiceHaHinweis', 'visible' => $ha,
+             'caption' => $this->Translate('Devices, rooms and rights are maintained in Home Agent. Create an access there for SymDo (and optionally one with "Query only" for children) and copy its token here with "Show token". Sensitive devices such as locks belong on "Query only" in Home Agent. Schedules are not available on this path.')],
+            ['type' => 'Button', 'name' => 'VoiceHaPruefenKnopf', 'visible' => $ha,
+             'caption' => $this->Translate('Check connection'),
+             'onClick' => 'IPS_RequestAction($id, "VoiceHaPruefen", json_encode(["id" => $VoiceHomeAgentID, "token" => $VoiceHomeAgentToken, "kids" => $VoiceHomeAgentTokenKids]));'],
+            ['type' => 'Label', 'name' => 'VoiceHaErgebnis', 'visible' => $ha, 'caption' => ' '],
+        ];
         $items = [
             ['type' => 'Label', 'caption' => '—'],
             ['type' => 'CheckBox', 'name' => 'VoiceDevicesEnabled',
              'caption' => $this->Translate('Allow device control by voice')],
-            ['type' => 'List', 'name' => 'VoiceDeviceRoots', 'rowCount' => 4, 'add' => true, 'delete' => true,
+            ...$haItems,
+            ['type' => 'List', 'name' => 'VoiceDeviceRoots', 'rowCount' => 4, 'add' => true, 'delete' => true, 'visible' => !$ha,
              'caption' => $this->Translate('Released areas (root categories) — everything below that is visible and has an action'),
              'columns' => [[
                  'caption' => $this->Translate('Category'), 'name' => 'objectID', 'width' => 'auto', 'add' => 0,
                  'edit' => ['type' => $selectObj ? 'SelectObject' : 'SelectCategory'],
              ]]],
-            ['type' => 'List', 'name' => 'VoiceDeviceConfirm', 'rowCount' => 4, 'add' => true, 'delete' => true,
+            ['type' => 'List', 'name' => 'VoiceDeviceConfirm', 'rowCount' => 4, 'add' => true, 'delete' => true, 'visible' => !$ha,
              'caption' => $this->Translate('Only after a spoken confirmation (children: never) — locks, alarm, garage'),
              'columns' => [[
                  'caption' => $this->Translate('Object'), 'name' => 'objectID', 'width' => 'auto', 'add' => 0,
@@ -1148,20 +1198,25 @@ trait Voice
                  'onClick' => 'IPS_RequestAction($id, "VoiceDevicesConsent", true);'],
                 ['type' => 'Button', 'caption' => $this->Translate('Revoke device control'), 'enabled' => $geraeteOk,
                  'onClick' => 'IPS_RequestAction($id, "VoiceDevicesConsent", false);'],
-                ['type' => 'Button', 'caption' => $this->Translate('Show catalog'),
+                ['type' => 'Button', 'name' => 'VoiceGeraeteKatalogKnopf', 'visible' => !$ha,
+                 'caption' => $this->Translate('Show catalog'),
                  'onClick' => 'IPS_RequestAction($id, "VoiceGeraeteKatalogZeigen", "");'],
-                ['type' => 'Button', 'caption' => $this->Translate('Show schedules'),
+                ['type' => 'Button', 'name' => 'VoiceZeitplaeneKnopf', 'visible' => !$ha,
+                 'caption' => $this->Translate('Show schedules'),
                  'onClick' => 'IPS_RequestAction($id, "VoiceZeitplaeneZeigen", "");'],
             ]],
             ['type' => 'Label', 'name' => 'VoiceGeraeteErgebnis', 'caption' => ' '],
-            ['type' => 'Label', 'caption' => sprintf(
+            ['type' => 'Label', 'name' => 'VoiceGeraeteStandText', 'visible' => !$ha, 'caption' => sprintf(
                 $this->Translate('%1$d devices and %2$d scenes/scripts in %3$d rooms released. This hour: %4$d of %5$d switching commands.'),
                 (int)$stand['geraete'], (int)$stand['skripte'], count($stand['raeume']),
                 $this->VoiceGeraeteStand(), self::$VOICE_GERAETE_MAX)],
-            ['type' => 'Label', 'caption' => sprintf(
+            ['type' => 'Label', 'name' => 'VoiceZeitplaeneText', 'visible' => !$ha, 'caption' => sprintf(
                 $this->Translate('%d voice schedules set up — hidden events at the devices themselves; they can be deleted there.'),
                 count($this->VoiceZeitplaeneOffen()))],
         ];
+        if ($ha) {
+            return $items;
+        }
         if ($stand['rueckfrageAusserhalb'] !== []) {
             $items[] = ['type' => 'Label', 'caption' => sprintf(
                 $this->Translate('%d object(s) of the confirmation list lie outside the released areas and cannot be controlled.'),

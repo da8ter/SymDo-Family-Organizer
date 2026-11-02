@@ -52,7 +52,9 @@ function erzeuge(opt) {
      Lesermodell beim Anbieter (gemessen 3,5–5 s, unter Last mehr). Ein Abbruch
      nach 8 s waere hier ein Fehler ohne Not — die Antwort kommt ja noch. */
   // verlauf_lesen: eine Archivabfrage ueber ein Jahr darf laenger dauern.
-  var werkzeugDeckelJe = { symcon_handbuch: 15000, verlauf_lesen: 12000 };
+  // Home Agent: set_state wartet auf die Geraete, Verbrauch/Verlauf lesen das Archiv.
+  var werkzeugDeckelJe = { symcon_handbuch: 15000, verlauf_lesen: 12000,
+                           get_state: 12000, set_state: 12000, run_scene: 12000 };
   var stilleMs = (opt.silenceSeconds || 45) * 1000;
 
   /* Ein kurzer, freundlicher Zweiklang, sobald die Verbindung steht — das „Hi"
