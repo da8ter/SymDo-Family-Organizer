@@ -96,6 +96,9 @@ $g = $l->gesendet();
 pruefe('Anthropic: Modell, Deckel, System und Nachricht',
     [$g['model'], $g['max_tokens'], $g['system'], $g['messages'][0]['content']],
     [AiProvider::ANTHROPIC_MODEL, AiProvider::MAX_TOKENS, 'Du bist knapp.', 'Was ist los?']);
+pruefe('Anthropic: aktuelles Modell, wenig Nachdenken, Ersatzmodell bei Ablehnung',
+    [$g['model'], $g['output_config'], $g['fallbacks'], in_array('anthropic-beta: server-side-fallback-2026-07-01', $l->kopf, true)],
+    ['claude-sonnet-5-5', ['effort' => 'low'], 'default', true]);
 pruefe('Anthropic: Schluessel und Fassung im Kopf, nicht als Bearer',
     [in_array('x-api-key: sk-ant-x', $l->kopf, true),
      in_array('anthropic-version: 2023-06-01', $l->kopf, true),
@@ -210,6 +213,10 @@ pruefe('Ein echtes Ratenlimit bleibt eines',
     $fall(['status' => 429, 'body' => '{"error":{"type":"requests","code":"rate_limit_exceeded"}}'])['code'], 'ai_rate_limited');
 pruefe('Anderer Fehler des Dienstes', $fall(['status' => 500])['code'], 'ai_upstream');
 pruefe('Mit dem Status als Detail', $fall(['status' => 500])['detail'], '500');
+/* 14.11.2026: Ein Nutzer sah nur „HTTP 404“; der Grund (Modell fehlt) stand im Rumpf. */
+pruefe('Der Grund des Anbieters steht beim Status',
+    $fall(['status' => 404, 'body' => '{"type":"error","error":{"type":"not_found_error","message":"model: claude-sonnet-4-5"}}'])['detail'],
+    '404: model: claude-sonnet-4-5');
 pruefe('Kein JSON zurueck', $fall(['body' => 'kaputt'])['code'], 'ai_bad_response');
 pruefe('Leere Antwort', $fall(['body' => '{"choices":[{"message":{"content":""}}]}'])['code'], 'ai_empty');
 /* Abgeschnitten erkennen: sonst degradiert eine am Deckel gekappte Ausgabe

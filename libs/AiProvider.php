@@ -45,7 +45,10 @@ final class AiWiderrufen extends \RuntimeException
 final class AiProvider
 {
     // ── Modelle ──────────────────────────────────────────────────────────
-    public const ANTHROPIC_MODEL = 'claude-sonnet-4-5';
+    /** claude-sonnet-4-5 wird am 30.11.2026 abgeschaltet; ein Nutzer bekam schon am 14.11. HTTP 404. */
+    public const ANTHROPIC_MODEL = 'claude-sonnet-5-5';
+    /** Auslesen braucht kaum Nachdenken; „low“ haelt die Antwort in der Frist von TIMEOUT. */
+    public const ANTHROPIC_EFFORT = 'low';
     public const OPENAI_MODEL    = 'gpt-4o';
     /** PDF braucht ein Modell mit Datei-Eingang; gpt-4o kann kein PDF. */
     public const OPENAI_PDF_MODEL = 'gpt-5.6-terra';
@@ -250,6 +253,15 @@ final class AiProvider
             || in_array($code, ['insufficient_quota', 'credit_balance_exhausted', 'billing_hard_limit_reached'], true);
     }
 
+    /** Die Meldung des Anbieters aus einem Fehlerrumpf, gekuerzt; leer, wenn keine drinsteht. */
+    private static function fehlerText(string $rumpf): string
+    {
+        $daten = json_decode($rumpf, true);
+        $text = is_array($daten) ? ($daten['error']['message'] ?? ($daten['error'] ?? '')) : '';
+        $text = is_string($text) ? trim(preg_replace('/\s+/', ' ', $text) ?? '') : '';
+        return mb_strlen($text) > 200 ? mb_substr($text, 0, 199) . '…' : $text;
+    }
+
     private static function fehler(string $code, string $grund = '', string $detail = ''): array
     {
         return ['ok' => false, 'code' => $code, 'grund' => $grund, 'detail' => $detail];
@@ -284,12 +296,16 @@ final class AiProvider
                 $content = $userText;
             }
             $bodyArr = [
-                'model'      => self::ANTHROPIC_MODEL,
-                'max_tokens' => $maxTokens,
-                'system'     => $system,
-                'messages'   => [['role' => 'user', 'content' => $content]],
+                'model'         => self::ANTHROPIC_MODEL,
+                'max_tokens'    => $maxTokens,
+                'output_config' => ['effort' => self::ANTHROPIC_EFFORT],
+                // lehnt ein Sicherheitsfilter ab, beantwortet ein anderes Modell die Anfrage
+                'fallbacks'     => 'default',
+                'system'        => $system,
+                'messages'      => [['role' => 'user', 'content' => $content]],
             ];
-            $headers = ['Content-Type: application/json', 'x-api-key: ' . $key, 'anthropic-version: 2023-06-01'];
+            $headers = ['Content-Type: application/json', 'x-api-key: ' . $key, 'anthropic-version: 2023-06-01',
+                'anthropic-beta: server-side-fallback-2026-07-01'];
             // JSON_INVALID_UTF8_SUBSTITUTE: ein einzelnes kaputtes Byte im Text
             // (byteweise gekuerzte oder falsch deklarierte Mail) darf den Aufruf
             // nicht in `false` und damit einen TypeError kippen.
@@ -426,7 +442,12 @@ final class AiProvider
             return self::fehler('ai_rate_limited');
         }
         if ($status < 200 || $status >= 300) {
-            return self::fehler('ai_upstream', '', (string)$status);
+            /* Der Grund steht im Rumpf (Anthropic: error.message, OpenAI:
+               error.message). Ohne ihn stand nur „HTTP 404“ da, und niemand
+               sah, dass das Modell fehlte. */
+            $grund = self::fehlerText((string)($resp['body'] ?? ''));
+            $this->merken(sprintf('HTTP %d: %s', $status, $grund !== '' ? $grund : substr((string)($resp['body'] ?? ''), 0, 300)));
+            return self::fehler('ai_upstream', '', $grund !== '' ? $status . ': ' . $grund : (string)$status);
         }
         $data = json_decode((string)($resp['body'] ?? ''), true);
         if (!is_array($data)) {

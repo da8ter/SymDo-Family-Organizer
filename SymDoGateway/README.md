@@ -285,7 +285,7 @@ Alle KI-Funktionen (Foto-/PDF-Analyse, Mail-Analyse, Briefing) laufen über den 
 ² Der Text wird aus dem PDF gezogen und als Text übergeben — das trägt jedes digital erzeugte PDF, unabhängig vom Modell.
 ³ Ein gescanntes PDF ohne Textebene geht als Seitenbilder an das Modell; dafür muss zusätzlich das Werkzeug `pdftoppm` (Poppler) auf dem Symcon-Rechner installiert sein, sonst wird die Datei abgelehnt.
 
-Verwendete Modelle: Anthropic `claude-sonnet-4-5`, OpenAI `gpt-4o` (PDFs über `gpt-5.6-terra`), lokal das im Formular eingetragene Modell.
+Verwendete Modelle: Anthropic `claude-sonnet-5-5`, OpenAI `gpt-4o` (PDFs über `gpt-5.6-terra`), lokal das im Formular eingetragene Modell.
 
 > Die **Sprachausgabe** des Briefings und der Einkaufs-Ansage hängt nicht am KI-Anbieter — sie hat ihre eigene Wahl (OpenAI, Azure Speech, ElevenLabs, Amazon Polly oder Google Gemini TTS, Kapitel 8).
 
