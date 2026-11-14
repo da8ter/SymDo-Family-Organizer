@@ -157,7 +157,7 @@ pruefe('Der Klassenname folgt aus name ohne Leerzeichen',
    werden; das ist seither unnoetig. */
 pruefe('Typ, Praefix, Hersteller, keine Aliase',
     [$json['type'], $json['prefix'], $json['vendor'], $json['aliases']],
-    [2, 'SDSC', 'Stephan Sprick', []]);
+    [2, 'SDSC', '', []]);
 /* Beides zusammen, sonst meldet Symcon „inkompatibel": der Scanner VERLANGT
    die Schnittstelle des Gateways und meldet sie selbst — wie das VRR-Modul. */
 pruefe('Er verlangt die Gateway-Schnittstelle und meldet sie',
