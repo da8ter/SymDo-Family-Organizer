@@ -70,6 +70,7 @@ trait ItemStore
         }
 
         $this->SendState();
+        $this->ExtListSchedulePush();
     }
 
     private function UpdateCounts(array $Items): void

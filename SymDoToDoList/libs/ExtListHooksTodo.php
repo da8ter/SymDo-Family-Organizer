@@ -33,6 +33,7 @@ trait ExtListHooksTodo
            siehe ExtListQuelleWechsel. */
         $this->RegisterAttributeString('ExtListQuellen', '{}');
         $this->RegisterAttributeString('ExtListFremdIds', '{}');
+        $this->ExtListRegisterPushTimer();
     }
 
     /**

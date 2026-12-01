@@ -249,6 +249,52 @@ trait ExternalListSync
         return (bool)($data[1] ?? false);
     }
 
+    // ─────────────────────── Eigene Aenderung nachschieben ───────────────────────
+
+    /** Wartezeit nach dem letzten Speichern, bevor abgeglichen wird. */
+    private const EXT_PUSH_DELAY_MS = 5000;
+
+    /** Laeuft in DIESEM Aufruf gerade ein Abgleich? Dessen Speichern zaehlt nicht. */
+    private bool $extListLaeuft = false;
+
+    /** Im Create() der Liste aufrufen. */
+    private function ExtListRegisterPushTimer(): void
+    {
+        $this->RegisterTimer('ExtListPushTimer', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'ExtListPush\', 0);');
+    }
+
+    /**
+     * Nach jedem lokalen Speichern: in ein paar Sekunden abgleichen.
+     *
+     * Ohne das erreichte ein in SymDo angelegter Eintrag Alexa oder Bring erst
+     * beim naechsten Abgleich — und den stoesst sonst nur die Gegenstelle an,
+     * AlexaList standardmaessig einmal pro Stunde (Forum, 30.11.2026).
+     *
+     * Jedes Speichern stellt den Timer neu: wer fuenf Artikel nacheinander
+     * eintraegt, loest EINEN Abgleich aus. Das Speichern des Abgleichs selbst
+     * (Import, Abhaken, Kennungen) stellt ihn nicht — sonst liefe er im Kreis.
+     */
+    private function ExtListSchedulePush(): void
+    {
+        if ($this->extListLaeuft || $this->ExtListSources() === []) {
+            return;
+        }
+        $this->SetTimerInterval('ExtListPushTimer', self::EXT_PUSH_DELAY_MS);
+    }
+
+    /** Der Timer ist abgelaufen. */
+    private function ExtListPushDue(): void
+    {
+        $this->SetTimerInterval('ExtListPushTimer', 0);
+        $b = $this->ExtListSync();
+        // Lief gerade ein anderer Abgleich (Gegenstelle, Knopf), ist die eigene
+        // Aenderung darin vielleicht schon enthalten — vielleicht aber auch nicht,
+        // wenn sie nach dessen Lesen kam. Ein weiterer Versuch ist billig.
+        if ($b['reason'] === 'busy') {
+            $this->SetTimerInterval('ExtListPushTimer', self::EXT_PUSH_DELAY_MS);
+        }
+    }
+
     // ────────────────────────────── Abgleich ──────────────────────────────
 
     /**
@@ -267,6 +313,7 @@ trait ExternalListSync
         if (!IPS_SemaphoreEnter($riegel, 500)) {
             return array_merge($leer, ['reason' => 'busy']);
         }
+        $this->extListLaeuft = true;
         try {
             // Jede Quelle einzeln, NACHEINANDER: jeder Schritt liest und schreibt
             // die eigene Liste, verschraenkt arbeitete die zweite Quelle auf
@@ -323,6 +370,7 @@ trait ExternalListSync
             $summe['reason'] = implode(', ', array_unique($gruende));
             return $summe;
         } finally {
+            $this->extListLaeuft = false;
             IPS_SemaphoreLeave($riegel);
         }
     }

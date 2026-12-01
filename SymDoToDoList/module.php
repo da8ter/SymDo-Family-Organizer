@@ -623,6 +623,10 @@ class SymDoToDoList extends IPSModuleStrict
     public function RequestAction(string $Ident, mixed $Value): void
     {
         switch ($Ident) {
+            case 'ExtListPush':
+                // Timer nach eigener Aenderung (ExtListSchedulePush).
+                $this->ExtListPushDue();
+                return;
             case 'GetState':
                 // Read-only push to the tile — must not bump AppRevision, otherwise
                 // every tile open would invalidate the app clients' state caches.
@@ -1410,6 +1414,7 @@ class SymDoToDoList extends IPSModuleStrict
         $this->UpdateTaskListHtml($Items);
         $this->UpdateRecurrenceTimer($Items);
         $this->UpdateStatisticsTimer($Items);
+        $this->ExtListSchedulePush();
     }
 
     private function UpdateTaskListHtml(?array $Items = null): void
