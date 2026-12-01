@@ -4984,6 +4984,8 @@ html.web-app #ladeschirm.geht { opacity: 0; }
           <input id="todoInput" type="text" autocomplete="off" />
           <button id="btnTodoScan" class="round-btn" aria-label="Aufgaben mit KI erkennen"><i class="fa-light fa-wand-magic-sparkles"></i></button>
           <button id="btnTodoAdd" class="round-btn" aria-label="Hinzufügen" disabled><i class="fa-light fa-plus"></i></button>
+          <!-- Das Menü, wenn die Kopfzeile sonst leer wäre (todoMenuPlatz). -->
+          <button id="btnTodoMenuUnten" class="round-btn secondary" aria-label="Menü" style="display:none;"><i class="fa-light fa-ellipsis"></i></button>
         </div>
         <input id="todoScanInput" type="file" accept="image/*" capture="environment" style="display:none" />
         <input id="todoFileInput" type="file" accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf" style="display:none" />
@@ -8120,12 +8122,19 @@ function openMenu(anchor, entries) {
   // laege es ueber der Leiste selbst. Verankert wird die UNTERKANTE: die Hoehe
   // steht jetzt noch nicht fest (/icons.js tauscht die Symbole gleich aus), und
   // ein top aus der Hoehe von eben saesse nachher auf der Leiste.
-  const leiste = anchor.closest ? anchor.closest('.tabbar') : null;
+  // Dasselbe gilt für einen Knopf in der Eingabezeile, die unten fixiert ist.
+  const leiste = anchor.closest ? (anchor.closest('.tabbar') || anchor.closest('.inputbar')) : null;
   if (leiste) {
     // Ueber der LEISTE, nicht ueber dem Knopf: der Knopf sitzt im Polster der
     // Leiste, ein Abstand von ihm laege noch auf ihrem Rand.
     pop.style.top = 'auto';
     pop.style.bottom = (window.innerHeight - leiste.getBoundingClientRect().top + 6) + 'px';
+    // In einer niedrigen Kachel ist über der Eingabezeile weniger Platz, als das
+    // Menü hoch ist: dann rollt es, statt oben aus dem Bild zu ragen.
+    if (leiste.classList.contains('inputbar')) {
+      pop.style.maxHeight = Math.max(120, leiste.getBoundingClientRect().top - 14) + 'px';
+      pop.style.overflowY = 'auto';
+    }
   } else {
     pop.style.top = Math.min(rect.bottom + 6, window.innerHeight - pop.offsetHeight - 10) + 'px';
   }
@@ -16883,6 +16892,30 @@ function sammelSortierung() {
  * `st` ist der Zustand der GEWAEHLTEN Liste und liefert die Anzeige-Schalter;
  * die Aufgaben kommen aus allen Listen.
  */
+/**
+ * Wo das „…"-Menü der Aufgaben sitzt (01.12.2026, Wunsch aus dem Forum).
+ *
+ * Sind Titel und Listen-Umschalter aus, stünde der Knopf allein in der
+ * Kopfzeile und kostete in der Kachel eine ganze Zeile. Dann wandert er in die
+ * Eingabezeile, und die Kopfzeile entfällt. Ist die Eingabezeile ebenfalls aus,
+ * bleibt er oben — sonst gäbe es keinen Weg mehr zur Sortierung. Ohne Menü und
+ * ohne Titel entfällt die leere Kopfzeile ganz.
+ */
+function todoMenuPlatz(menuAn) {
+  const kopf = document.querySelector('#screen-todos .screen-head');
+  const titel = document.getElementById('todoTitle');
+  const wahl = document.getElementById('todoSwitcher');
+  const oben = document.getElementById('btnTodoMenu');
+  const unten = document.getElementById('btnTodoMenuUnten');
+  const zeile = document.getElementById('todoInputbar');
+  if (!kopf || !titel || !wahl || !oben || !unten || !zeile) return;
+  const kopfLeer = titel.style.display === 'none' && wahl.style.display === 'none';
+  const nachUnten = menuAn && kopfLeer && zeile.style.display !== 'none';
+  oben.style.display = (menuAn && !nachUnten) ? '' : 'none';
+  unten.style.display = nachUnten ? '' : 'none';
+  kopf.style.display = (kopfLeer && (nachUnten || !menuAn)) ? 'none' : '';
+}
+
 function renderTodosAlle(st) {
   const area = document.getElementById('todoListArea');
   area.classList.toggle('eine-spalte', st.responsiveLayout === false);
@@ -16903,8 +16936,7 @@ function renderTodosAlle(st) {
   }
   /* Der "..."-Knopf traegt beides: Sortierung (hier lokal gemerkt) und
      „Neue Aufgabe mit Details". */
-  const menuBtn = document.getElementById('btnTodoMenu');
-  if (menuBtn) menuBtn.style.display = (st.showSorting !== false || showCreate) ? '' : 'none';
+  todoMenuPlatz(st.showSorting !== false || showCreate);
 
   // Aufgaben aller Listen, jede mit ihrer Instanz — dasselbe Tripel wie im
   // Dashboard. Der Mitglieder-Filter ist bereichsuebergreifend.
@@ -17082,8 +17114,7 @@ function renderTodos() {
   // Der "..."-Knopf ist der Sortier-Knopf: ohne Sortierung verschwindet er, auch
   // wenn Anlegen an ist. Angelegt wird dann ueber die Eingabezeile; der Weg
   // "Neue Aufgabe mit Details" ueber das Menue entfaellt damit bewusst.
-  const menuBtn = document.getElementById('btnTodoMenu');
-  if (menuBtn) menuBtn.style.display = showSorting ? '' : 'none';
+  todoMenuPlatz(showSorting);
   // Member-Filter (Vereinigung): nur Aufgaben mit mindestens einem gewählten Mitglied.
   // Ist die Leiste dieser Liste aus, filtert der Tab nicht — die Auswahl waere
   // unsichtbar. Geloescht wird sie aber nicht mehr: sie ist bereichsuebergreifend
@@ -21877,6 +21908,7 @@ document.addEventListener('DOMContentLoaded', () => {
   todoInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') quickAdd(); });
   todoAdd.addEventListener('click', quickAdd);
   document.getElementById('btnTodoMenu').addEventListener('click', (e) => openTodoMenu(e.currentTarget));
+  document.getElementById('btnTodoMenuUnten').addEventListener('click', (e) => openTodoMenu(e.currentTarget));
 
   // ── Schnellerfassung Termine ───────────────────────────────────────────────
   // Wie bei den Aufgaben legt das Plus hier NICHTS direkt an (nur Einkaeufe gehen
